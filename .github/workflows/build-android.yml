@@ -27,9 +27,11 @@ jobs:
 
       - name: Build Android APK
         run: |
-          flutter build apk --release || true
+          cd android
+          ./gradlew --no-daemon --stacktrace :app:assembleRelease
+          cd ..
           echo "Searching for generated APK files"
-          apk_path="$(find build android/app/build -type f -name '*.apk' -print -quit 2>/dev/null)"
+          apk_path="$(find . -type f -name '*.apk' -not -path './.git/*' -print -quit)"
           if [ -z "$apk_path" ]; then
             echo "No APK was generated"
             exit 1
