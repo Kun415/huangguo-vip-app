@@ -5,6 +5,40 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
+const List<String> _apiBases = [
+  'https://ctb09.ir95e08v.cc',
+  'https://huangguoai.com',
+];
+
+const Map<String, String> _browserHeaders = {
+  'Accept': '*/*',
+  'User-Agent':
+      'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36',
+  'Referer': 'https://huangguoai.com/',
+};
+
+Uri? _resolveCoverUri(dynamic value, String apiBase) {
+  final cover = value?.toString().trim() ?? '';
+  if (cover.isEmpty) return null;
+
+  final baseUri = Uri.parse('$apiBase/');
+  final parsed = Uri.tryParse(cover);
+  if (parsed == null) return null;
+
+  var uri = parsed.hasScheme
+      ? parsed
+      : parsed.hasAuthority
+          ? parsed.replace(scheme: baseUri.scheme)
+          : baseUri.resolveUri(parsed);
+
+  if (uri.host.toLowerCase() == 'huangguoai.com' &&
+      baseUri.host.toLowerCase() != 'huangguoai.com') {
+    uri = uri.replace(scheme: baseUri.scheme, host: baseUri.host);
+  }
+
+  return uri;
+}
+
 void main() {
   runApp(const HuangguoVIPApp());
 }
@@ -41,11 +75,6 @@ class _HomePageState extends State<HomePage> {
   String _filterStatus = 'all';
   String _filterSort = 'hot';
   bool _isVIP = true;
-
-  final List<String> _apiBases = [
-    'https://huangguoai.com',
-    'https://ctb09.ir95e08v.cc',
-  ];
 
   @override
   void initState() {
@@ -94,7 +123,7 @@ class _HomePageState extends State<HomePage> {
                   _dramas.add({
                     'id': item['id'],
                     'title': item['title'] ?? '',
-                    'cover': item['cover'] ?? '',
+                    'cover': _resolveCoverUri(item['cover'], apiBase)?.toString() ?? '',
                     'score': (item['score'] ?? 0).toDouble(),
                     'episodes': item['episode_count'] ?? 1,
                     'isFinished': item['is_finished'] == true || item['is_finished'] == 1,
@@ -283,6 +312,7 @@ class DramaCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final coverUrl = drama['cover'] as String? ?? '';
     return GestureDetector(
       onTap: onTap,
       child: Card(
@@ -291,16 +321,26 @@ class DramaCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: Image.network(
-                drama['cover'],
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) {
-                  return Container(
-                    color: Colors.grey[800],
-                    child: const Center(child: Icon(Icons.error)),
-                  );
-                },
-              ),
+              child: coverUrl.isEmpty
+                  ? Container(
+                      color: Colors.grey[800],
+                      child: const Center(
+                        child: Icon(Icons.image_not_supported_outlined),
+                      ),
+                    )
+                  : Image.network(
+                      coverUrl,
+                      fit: BoxFit.cover,
+                      headers: _browserHeaders,
+                      errorBuilder: (context, error, stackTrace) {
+                        return Container(
+                          color: Colors.grey[800],
+                          child: const Center(
+                            child: Icon(Icons.image_not_supported_outlined),
+                          ),
+                        );
+                      },
+                    ),
             ),
             Padding(
               padding: const EdgeInsets.all(8),
@@ -357,6 +397,7 @@ class _DetailPageState extends State<DetailPage> {
   Map<String, dynamic>? _drama;
   List<int> _episodes = [];
   bool _loading = true;
+  String? _loadError;
 
   @override
   void initState() {
@@ -365,54 +406,89 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   Future<void> _loadDetail() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
 
-    try {
-      final response = await http.get(
-        Uri.parse('https://huangguoai.com/video/${widget.dramaId}/'),
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15',
-        },
-      ).timeout(const Duration(seconds: 10));
+    for (final apiBase in _apiBases) {
+      try {
+        final response = await http
+            .get(
+              Uri.parse('$apiBase/video/${widget.dramaId}/'),
+              headers: _browserHeaders,
+            )
+            .timeout(const Duration(seconds: 10));
 
-      if (response.statusCode == 200) {
-        final html = response.body;
-        final match = RegExp(r'<script[^>]*id="videoInitialData"[^>]*>(.*?)</script>')
-            .firstMatch(html);
-        if (match != null) {
-          final jsonStr = match.group(1)!;
-          final data = json.decode(jsonStr);
-          final tracking = data['tracking'] as Map<String, dynamic>?;
-          final totalEp = tracking?['total_episode'] ?? 1;
-          final epPlaySrcs = data['epPlaySrcs'] as Map<String, dynamic>?;
-          final availableEps = epPlaySrcs?.keys.length ?? 0;
-          final isFinished = availableEps >= totalEp || data['is_finished'] == true;
-
-          setState(() {
-            _drama = {
-              'id': widget.dramaId,
-              'title': data['title'] ?? '',
-              'cover': data['posterSrc'] ?? '',
-              'desc': data['description'] ?? '',
-              'tags': data['tags'] ?? [],
-              'totalEpisodes': totalEp,
-              'availableEpisodes': availableEps,
-              'isFinished': isFinished,
-              'epPlaySrcs': epPlaySrcs ?? {},
-              'score': data['score'] ?? 0,
-            };
-            _episodes = (epPlaySrcs?.keys ?? [])
-                .map((e) => int.parse(e.toString()))
-                .toList()
-              ..sort();
-            _loading = false;
-          });
+        if (response.statusCode != 200) {
+          debugPrint('Detail request failed with HTTP ${response.statusCode} at $apiBase');
+          continue;
         }
+
+        final match = RegExp(
+          r'''<script\b(?=[^>]*\bid=["']videoInitialData["'])[^>]*>([\s\S]*?)</script>''',
+          caseSensitive: false,
+        ).firstMatch(response.body);
+        if (match == null) {
+          debugPrint('videoInitialData was not found at $apiBase');
+          continue;
+        }
+
+        final decoded = json.decode(match.group(1)!.trim());
+        if (decoded is! Map) continue;
+        final data = Map<String, dynamic>.from(decoded);
+        final tracking = data['tracking'] is Map ? data['tracking'] as Map : null;
+        final totalEpisodesValue = tracking?['total_episode'];
+        final totalEpisodes = totalEpisodesValue is num
+            ? totalEpisodesValue.toInt()
+            : int.tryParse(totalEpisodesValue?.toString() ?? '') ?? 1;
+        final rawPlaySources = data['epPlaySrcs'];
+        final playSources = rawPlaySources is Map
+            ? Map<String, dynamic>.from(rawPlaySources)
+            : <String, dynamic>{};
+        final availableEpisodes = playSources.length;
+        final rawTags = data['tags'];
+        final tags = rawTags is List ? List<dynamic>.from(rawTags) : <dynamic>[];
+        final rawScore = data['score'];
+        final score = rawScore is num
+            ? rawScore.toDouble()
+            : double.tryParse('$rawScore') ?? 0.0;
+        final episodeNumbers = playSources.keys
+            .map((key) => int.tryParse(key.toString()))
+            .whereType<int>()
+            .toList()
+          ..sort();
+
+        if (!mounted) return;
+        setState(() {
+          _drama = {
+            'id': widget.dramaId,
+            'title': data['title'] ?? '',
+            'cover': _resolveCoverUri(data['posterSrc'], apiBase)?.toString() ?? '',
+            'desc': data['description'] ?? '',
+            'tags': tags,
+            'totalEpisodes': totalEpisodes,
+            'availableEpisodes': availableEpisodes,
+            'isFinished': availableEpisodes >= totalEpisodes ||
+                data['is_finished'] == true ||
+                data['is_finished'] == 1,
+            'epPlaySrcs': playSources,
+            'score': score,
+          };
+          _episodes = episodeNumbers;
+          _loading = false;
+        });
+        return;
+      } catch (e) {
+        debugPrint('Detail request failed at $apiBase: $e');
       }
-    } catch (e) {
-      print('Detail error: $e');
-      setState(() => _loading = false);
     }
+
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _loadError = '暂时无法加载详情，请检查网络后重试';
+    });
   }
 
   @override
@@ -424,12 +500,32 @@ class _DetailPageState extends State<DetailPage> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _drama == null
-              ? const Center(child: Text('加载失败'))
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_loadError ?? '加载失败'),
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                        onPressed: _loadDetail,
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('重试'),
+                      ),
+                    ],
+                  ),
+                )
               : SingleChildScrollView(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Image.network(_drama!['cover']),
+                      Image.network(
+                        _drama!['cover'],
+                        headers: _browserHeaders,
+                        errorBuilder: (context, error, stackTrace) => const SizedBox(
+                          height: 220,
+                          child: Center(child: Icon(Icons.image_not_supported_outlined)),
+                        ),
+                      ),
                       Padding(
                         padding: const EdgeInsets.all(16),
                         child: Column(
