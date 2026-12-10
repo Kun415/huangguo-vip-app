@@ -28,3 +28,53 @@ jobs:
           name: huangguo-vip-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
+
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+          cache: true
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Build Android APK
+        run: |
+          flutter build apk --release || true
+          echo "Searching for generated APK files"
+          find build -type f -name '*.apk' -print
+          apk_path="$(find build -type f -name '*.apk' | head -n 1)"
+          if [ -z "$apk_path" ]; then
+            echo "No APK was generated"
+            exit 1
+          fi
+          mkdir -p build/app/outputs/flutter-apk
+          if [ "$apk_path" != "build/app/outputs/flutter-apk/app-release.apk" ]; then
+            cp "$apk_path" build/app/outputs/flutter-apk/app-release.apk
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: huangguo-vip-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
+
+          
