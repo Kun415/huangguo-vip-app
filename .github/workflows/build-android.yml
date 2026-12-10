@@ -28,7 +28,7 @@ jobs:
       - name: Build Android APK
         run: |
           cd android
-          ./gradlew --no-daemon --stacktrace :app:assembleRelease
+          gradle --no-daemon --stacktrace :app:assembleRelease
           cd ..
           echo "Searching for generated APK files"
           apk_path="$(find . -type f -name '*.apk' -not -path './.git/*' -print -quit)"
